@@ -26,12 +26,13 @@ cdef extern from "radex/client_base.hpp" namespace "radex":
         void delete_key(string_view) except +
         # <<< End Virtual Methods <<<
 
-        void put_scalar[T](const OutgoingHandle&, T) except +raise_py_error
+        void put_scalar[T](const OutgoingHandle&, T) nogil except +raise_py_error
         void put_tensor[T](const OutgoingHandle&,
                            const size_t*, size_t,
-                           const T*, size_t) except +raise_py_error
+                           const T*, size_t) nogil except +raise_py_error
 
-        unique_ptr[ItemInfo] get_item_info_ptr(const IncomingHandle&) except +raise_py_error
+        unique_ptr[ItemInfo] get_item_info_ptr(
+                const IncomingHandle&) nogil except +raise_py_error
         unique_ptr[ItemInfo] wait_for_item_info_ptr(
-                const IncomingHandle&, milliseconds) except +raise_py_error
+                const IncomingHandle&, milliseconds) nogil except +raise_py_error
         void delete_item(const OutgoingHandle&) nogil except +raise_py_error
