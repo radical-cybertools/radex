@@ -12,13 +12,15 @@ reused its key: the same call from the same thread, on any client.
 """
 
 import threading
+import time
 import uuid
 
+import numpy as np
 import pytest
 
 import radex.exceptions
 from radex.clients.core import DragonClient
-from radex.handles.handles import OutgoingHandle
+from radex.handles.handles import IncomingHandle, OutgoingHandle
 
 # A delete of a missing key waits for the client's timeout, then fails: the
 # cheapest way to make a call fail after Dragon has created its request.
@@ -102,5 +104,69 @@ def test_threads_sharing_one_client(ddict):
     def work(i):
         for r in range(ROUNDS):
             _round_trip(client, f"shared-{i}-{r}", f"{i}-{r}".encode() * 100)
+
+    assert _run_threads(work, THREADS) == []
+
+
+# A wait for a missing key goes on inside RaDex for its whole timeout: long
+# enough to see whether the other threads of the process run meanwhile.
+WAIT = 3.0
+
+
+def _ticks_while(call):
+    """How often the main thread ran in the second after `call` started on a
+    thread of its own: about 100 times if the call released the GIL, none if
+    it held it."""
+    done = threading.Event()
+
+    def run():
+        try:
+            call()
+        except Exception:  # the missing key: a timeout, or not found
+            pass
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    time.sleep(0.2)
+    ticks = 0
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end and not done.is_set():
+        time.sleep(0.01)
+        ticks += 1
+    thread.join()
+    return ticks
+
+
+@pytest.mark.parametrize(
+    "wait",
+    [
+        lambda c, key: c.wait_for_picklable(key, WAIT),
+        lambda c, key: c.wait_for_scalar(IncomingHandle(key), WAIT),
+        lambda c, key: c.wait_for_tensor(IncomingHandle(key), WAIT),
+    ],
+    ids=["picklable", "scalar", "tensor"],
+)
+def test_a_call_that_waits_lets_the_other_threads_run(ddict, wait):
+    client = DragonClient(descriptor=ddict.serialize(), timeout=5)
+    key = f"missing-{uuid.uuid4()}"
+    assert _ticks_while(lambda: wait(client, key)) > 50
+
+
+def test_typed_calls_from_threads_on_their_own_clients(ddict):
+    descriptor = ddict.serialize()
+
+    def work(i):
+        client = DragonClient(descriptor=descriptor, timeout=5)
+        for r in range(ROUNDS // 4):
+            key = f"typed-{i}-{r}"
+            tensor = np.arange(i + r + 1, dtype=np.float64).reshape(1, -1)
+            client.put_tensor(OutgoingHandle(key), tensor)
+            assert np.array_equal(client.get_tensor(IncomingHandle(key)), tensor)
+            client.put_scalar(OutgoingHandle(key + "-s"), np.int64(i * r))
+            assert client.get_scalar(IncomingHandle(key + "-s")) == i * r
+            client.delete_item(OutgoingHandle(key))
+            client.delete_item(OutgoingHandle(key + "-s"))
 
     assert _run_threads(work, THREADS) == []
