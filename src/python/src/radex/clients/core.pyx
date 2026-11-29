@@ -257,6 +257,27 @@ cdef class DragonClient(PyClient):
         cdef timespec spec = timespec(timeout, 0)
         self._client = new _CXXDragonClient(desc.c_str(), &spec)
 
+    def manager_of(self, str key):
+        """The index of the DDict manager that holds a key.
+
+        Dragon chooses a key's manager by hashing it, in this process: no
+        message is sent, so this answers at once even when that manager does
+        not. A value stored with `put_picklable` is under `key` itself; a
+        typed value (`put_scalar`, `put_tensor`) is also under
+        `"metadata::" + key`, which may be another manager's.
+
+        Args:
+            key (str): The key, as the client's other calls name it.
+
+        Returns:
+            int: The manager's index, from 0 to the number of managers less 1.
+        """
+        cdef string key_ = encode_str(key)
+        cdef uint64_t manager
+        with nogil:
+            manager = (<_CXXDragonClient*>self._client).manager_of(key_.c_str())
+        return manager
+
 
 cdef class RedisClient(PyClient):
     def __cinit__(self, logger_name: str | None = None):

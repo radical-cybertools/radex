@@ -11,6 +11,7 @@
 #endif
 
 #include <chrono>
+#include <cstdint>
 #include <ctime>
 #include <memory>
 #include <mutex>
@@ -77,6 +78,13 @@ class Client : public IClient {
     void put_bytes(std::string_view key, const void *bytes,
                    detail::MetaInt length) override;
     radex::detail::BytesBuffer get_bytes(std::string_view key) override;
+
+    /// The index of the dictionary's manager that holds `key`, as Dragon
+    /// chooses it: the key's hash modulo the number of managers. Dragon
+    /// hashes the key in this process and sends no message, so the answer
+    /// comes at once even when that manager does not answer; it takes the
+    /// client's mutex, so a client of its own answers while others wait.
+    std::uint64_t manager_of(std::string_view key);
 };
 #else
 /// Placeholder used when RaDex was built without Dragon support
