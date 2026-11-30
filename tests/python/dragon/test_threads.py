@@ -1,9 +1,10 @@
 """The Dragon client's thread contract, as `radex/dragon.hpp` states it.
 
 A client runs one call at a time, whichever threads make the calls; calls on
-different clients run at once. A call that fails, as a timeout does, raises a
-RaDex error and leaves its client, and the thread that made it, able to make
-every later call.
+different clients may overlap, and a call that waits does not hold up other
+clients' calls (the process's gate for Dragon calls: `test_call_gate.py`). A
+call that fails, as a timeout does, raises a RaDex error and leaves its client,
+and the thread that made it, able to make every later call.
 
 Dragon 0.15.0 keys each dictionary request by a descriptor that its C++ API
 leaves uninitialized, so before RaDex gave each request its own key, a request
@@ -12,6 +13,7 @@ reused its key: the same call from the same thread, on any client.
 """
 
 import threading
+import time
 import uuid
 
 import pytest
@@ -104,3 +106,39 @@ def test_threads_sharing_one_client(ddict):
             _round_trip(client, f"shared-{i}-{r}", f"{i}-{r}".encode() * 100)
 
     assert _run_threads(work, THREADS) == []
+
+
+def test_a_waiting_call_does_not_hold_up_other_clients(ddict):
+    """A call that waits (for a key nobody writes, or a manager that does not
+    answer) lets other clients' calls go on: Dragon calls are not one at a
+    time per process for the length of a call."""
+    descriptor = ddict.serialize()
+    waiter = DragonClient(descriptor=descriptor, timeout=6)
+    clients = [DragonClient(descriptor=descriptor, timeout=30) for _ in range(4)]
+    waited = {}
+
+    def wait():
+        try:
+            waiter.wait_for_picklable(f"missing-{uuid.uuid4()}", 6.0)
+        except Exception as exc:
+            waited["error"] = exc
+        waited["at"] = time.monotonic()
+
+    thread = threading.Thread(target=wait)
+    thread.start()
+    time.sleep(0.2)  # the waiting call is in
+    start = time.monotonic()
+
+    def work(i):
+        for r in range(5):
+            _round_trip(clients[i], f"busy-{i}-{r}", f"{i}-{r}".encode())
+
+    assert _run_threads(work, len(clients)) == []
+    done = time.monotonic()
+    thread.join()
+    assert isinstance(waited.get("error"), radex.exceptions.TimeoutError), waited
+    # The others went on while the call waited: done in moments, and well
+    # before the waiting call's 6 s timeout.
+    assert done - start < 3.0
+    assert done < waited["at"]
+    _round_trip(waiter, "after-waiting", b"value")

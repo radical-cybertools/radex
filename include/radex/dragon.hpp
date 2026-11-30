@@ -26,9 +26,19 @@ namespace radex::drg::ddict {
 /// connections, response channels) that two calls must not use at once, so
 /// a client runs one call at a time, whichever threads make the calls: calls
 /// on one client from several threads are serialized by the client's mutex.
-/// Calls on different clients run concurrently, so a thread that should not
-/// wait for other threads' calls needs a client of its own. Attaching is
+/// Calls on different clients may overlap, so a thread that should not wait
+/// for other threads' calls needs a client of its own. Attaching is
 /// serialized process-wide.
+///
+/// The calls of all of a process's clients then go through one gate, in the
+/// order they arrive: one call at a time (`RADEX_DRAGON_CALLS` changes how
+/// many), but a call that has run for 10 ms (`RADEX_DRAGON_CALL_AGE`, in
+/// milliseconds) stops counting and lets the next call in. Dragon's waits
+/// spin before they sleep, so threads waiting inside Dragon at once take the
+/// CPUs its managers need once they outnumber the CPUs. The gate keeps the
+/// calls that return within the age to the number set, while a call that
+/// waits longer (for a manager that does not answer, or for a key) holds
+/// the line for the age only. Attaching does not go through the gate.
 ///
 /// Every call makes its own Dragon requests, gives each one a key that no
 /// other request in the process uses, and finalizes a request that failed
