@@ -242,7 +242,8 @@ cdef class DragonClient(PyClient):
     process's first client attaches, tune this: `RADEX_DRAGON_CALLS`, how
     many calls go in at once (0 lets every call in at once), and
     `RADEX_DRAGON_CALL_AGE`, the age in milliseconds after which a call
-    stops counting.
+    stops counting (at least 1). The other calls, which keep the GIL, keep
+    it also while they wait for their turn.
     """
     def __cinit__(
         self, descriptor: str | None = None, timeout: int | None = None

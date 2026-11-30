@@ -3,9 +3,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <ctime>
 #include <future>
 #include <optional>
 #include <thread>
+#include <vector>
 
 using radex::detail::CallGate;
 using namespace std::chrono_literals;
@@ -109,12 +111,13 @@ TEST_CASE("Calls get in in the order they arrived", "[call-gate]") {
     CallGate gate{1, 10s};
     std::optional<Call> b, c, d;
     std::optional<CallGate::Pass> a{gate.enter()};
+    // Each call has 200 ms to reach the gate before the next one starts.
     b.emplace(gate);
-    CHECK_FALSE(b->in_within(50ms));
+    CHECK_FALSE(b->in_within(200ms));
     c.emplace(gate);
-    CHECK_FALSE(c->in_within(50ms));
+    CHECK_FALSE(c->in_within(200ms));
     d.emplace(gate);
-    CHECK_FALSE(d->in_within(50ms));
+    CHECK_FALSE(d->in_within(200ms));
     a.reset();
     CHECK(b->in_within(2s));
     CHECK_FALSE(c->in_within(50ms));
@@ -123,6 +126,34 @@ TEST_CASE("Calls get in in the order they arrived", "[call-gate]") {
     CHECK_FALSE(d->in_within(50ms));
     c->leave();
     CHECK(d->in_within(2s));
+}
+
+TEST_CASE("Calls in line stay asleep until it is their turn", "[call-gate]") {
+    // Each call that gets in or leaves wakes the next in line only. Calls
+    // that woke to find it is not their turn would take the CPUs the gate is
+    // there to keep free: about 31 wake-ups per call here.
+    constexpr int threads = 32;
+    constexpr int rounds = 50;
+    CallGate gate{1, 10s};
+    const auto start = Clock::now();
+    const std::clock_t cpu_start = std::clock();
+    std::vector<std::thread> callers;
+    for (int t = 0; t < threads; ++t) {
+        callers.emplace_back([&gate] {
+            for (int r = 0; r < rounds; ++r) {
+                auto pass = gate.enter();
+                std::this_thread::sleep_for(100us);
+            }
+        });
+    }
+    for (auto &caller : callers) {
+        caller.join();
+    }
+    const double cpu_us =
+        1e6 * static_cast<double>(std::clock() - cpu_start) / CLOCKS_PER_SEC;
+    CHECK(cpu_us / (threads * rounds) < 50.0);
+    // And no call missed its turn: one would sleep for the 10 s age.
+    CHECK(Clock::now() - start < 5s);
 }
 
 TEST_CASE("With no places, every call gets in at once", "[call-gate]") {

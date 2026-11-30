@@ -23,7 +23,7 @@ inline const std::string RADEX_DRAGON_CALLS_VAR = "RADEX_DRAGON_CALLS";
 /// unset.
 constexpr unsigned int RADEX_DEFAULT_DRAGON_CALLS = 1;
 /// Environment variable overriding how long, in milliseconds, a Dragon call
-/// holds back the calls waiting to go in, at most (up to a day).
+/// holds back the calls waiting to go in, at most (from 1 ms to a day).
 inline const std::string RADEX_DRAGON_CALL_AGE_VAR = "RADEX_DRAGON_CALL_AGE";
 /// Default for `RADEX_DRAGON_CALL_AGE`, in milliseconds, if it is unset.
 constexpr unsigned int RADEX_DEFAULT_DRAGON_CALL_AGE_MILLISECONDS = 10;

@@ -38,10 +38,10 @@ bool requests_ready = false; // guarded by attach_mutex
 /// an uninitialized descriptor, so the key was whatever its stack held.
 std::atomic<std::uint64_t> next_request_key{0x5241444558000001ULL};
 
-/// A whole number from the environment variable `name`, at most `most`, or
-/// `fallback` when the variable is unset or empty.
+/// A whole number from the environment variable `name`, from `least` to
+/// `most`, or `fallback` when the variable is unset or empty.
 unsigned long setting(const std::string &name, unsigned long fallback,
-                      unsigned long most) {
+                      unsigned long least, unsigned long most) {
     const char *text = std::getenv(name.c_str());
     if (text == nullptr || *text == '\0') {
         return fallback;
@@ -51,10 +51,10 @@ unsigned long setting(const std::string &name, unsigned long fallback,
     unsigned long value = std::strtoul(text, &end, 10);
     // strtoul takes leading spaces and a sign; a setting has neither.
     if (!std::isdigit(static_cast<unsigned char>(*text)) || *end != '\0' ||
-        errno == ERANGE || value > most) {
+        errno == ERANGE || value < least || value > most) {
         throw std::invalid_argument(
-            name + " must be a whole number from 0 to " + std::to_string(most) +
-            ", not `" + text + "`");
+            name + " must be a whole number from " + std::to_string(least) +
+            " to " + std::to_string(most) + ", not `" + text + "`");
     }
     return value;
 }
@@ -65,11 +65,11 @@ unsigned long setting(const std::string &name, unsigned long fallback,
 /// the process exits.
 radex::detail::CallGate &dragon_calls() {
     static radex::detail::CallGate *const gate = new radex::detail::CallGate{
-        setting(RADEX_DRAGON_CALLS_VAR, RADEX_DEFAULT_DRAGON_CALLS,
+        setting(RADEX_DRAGON_CALLS_VAR, RADEX_DEFAULT_DRAGON_CALLS, 0,
                 std::numeric_limits<unsigned int>::max()),
         std::chrono::milliseconds{static_cast<std::chrono::milliseconds::rep>(
             setting(RADEX_DRAGON_CALL_AGE_VAR,
-                    RADEX_DEFAULT_DRAGON_CALL_AGE_MILLISECONDS,
+                    RADEX_DEFAULT_DRAGON_CALL_AGE_MILLISECONDS, 1,
                     24UL * 60 * 60 * 1000))}};
     return *gate;
 }

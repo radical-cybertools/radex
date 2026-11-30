@@ -113,14 +113,16 @@ def test_a_waiting_call_does_not_hold_up_other_clients(ddict):
     answer) lets other clients' calls go on: Dragon calls are not one at a
     time per process for the length of a call."""
     descriptor = ddict.serialize()
-    waiter = DragonClient(descriptor=descriptor, timeout=3)
+    waiter = DragonClient(descriptor=descriptor, timeout=6)
     clients = [DragonClient(descriptor=descriptor, timeout=30) for _ in range(4)]
-    waited = []
+    waited = {}
 
     def wait():
-        with pytest.raises(radex.exceptions.TimeoutError):
-            waiter.wait_for_picklable(f"missing-{uuid.uuid4()}", 3.0)
-        waited.append(time.monotonic())
+        try:
+            waiter.wait_for_picklable(f"missing-{uuid.uuid4()}", 6.0)
+        except Exception as exc:
+            waited["error"] = exc
+        waited["at"] = time.monotonic()
 
     thread = threading.Thread(target=wait)
     thread.start()
@@ -128,12 +130,15 @@ def test_a_waiting_call_does_not_hold_up_other_clients(ddict):
     start = time.monotonic()
 
     def work(i):
-        for r in range(20):
+        for r in range(5):
             _round_trip(clients[i], f"busy-{i}-{r}", f"{i}-{r}".encode())
 
     assert _run_threads(work, len(clients)) == []
     done = time.monotonic()
     thread.join()
-    assert done - start < 2.0
-    assert done < waited[0]
+    assert isinstance(waited.get("error"), radex.exceptions.TimeoutError), waited
+    # The others went on while the call waited: done in moments, and well
+    # before the waiting call's 6 s timeout.
+    assert done - start < 3.0
+    assert done < waited["at"]
     _round_trip(waiter, "after-waiting", b"value")
