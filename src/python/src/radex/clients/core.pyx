@@ -232,6 +232,17 @@ cdef class DragonClient(PyClient):
     for Dragon. Threads that should not wait for each other's calls need a
     client each. A call that fails raises a RaDex error and leaves the client
     usable.
+
+    The Dragon calls of all of a process's clients go in one at a time, in
+    the order they arrive, but a call that has run for 10 ms stops holding
+    the others back: so a call that waits for a manager that does not answer,
+    or for a key, does not stop the process's other calls. Dragon's waits
+    spin before they sleep, and threads waiting in Dragon at once can take
+    the CPUs its managers need. Two environment variables, read when the
+    process's first client attaches, tune this: `RADEX_DRAGON_CALLS`, how
+    many calls go in at once (0 lets every call in at once), and
+    `RADEX_DRAGON_CALL_AGE`, the age in milliseconds after which a call
+    stops counting.
     """
     def __cinit__(
         self, descriptor: str | None = None, timeout: int | None = None

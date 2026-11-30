@@ -46,6 +46,22 @@ install(
     DESTINATION ${CMAKE_INSTALL_BINDIR}/tests
 )
 
+# Compile the call gate's test executable (no backend needed)
+add_executable(test-call-gate test_call_gate.cpp)
+radex_set_target_install_rpath(
+  test-call-gate
+  smartredis
+  dragon
+  Catch2::Catch2
+  Catch2::Catch2Main
+)
+target_link_libraries(test-call-gate PRIVATE radex::radex)
+target_link_libraries(test-call-gate PRIVATE Catch2::Catch2WithMain)
+install(
+    TARGETS test-call-gate
+    DESTINATION ${CMAKE_INSTALL_BINDIR}/tests
+)
+
 # Compile C interface test executable (C++ code calling C interface)
 add_executable(test-c-interface test_c_interface.cpp)
 radex_set_target_install_rpath(

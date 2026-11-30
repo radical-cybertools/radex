@@ -4,6 +4,7 @@ import pytest
 
 CPP_TEST_BINARIES = [
     "test-local-client",
+    "test-call-gate",
 ]
 
 C_TEST_BINARIES = [
