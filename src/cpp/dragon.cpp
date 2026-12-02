@@ -1,15 +1,19 @@
 #include "radex/dragon.hpp"
 #include "radex/constants.hpp"
 #include "radex/detail/bytes_buffer.hpp"
+#include "radex/detail/call_gate.hpp"
 #include "radex/detail/types.hpp"
 #include "radex/exceptions.hpp"
 
 #include <atomic>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -33,6 +37,42 @@ bool requests_ready = false; // guarded by attach_mutex
 /// the descriptor it is given and never sets one; Dragon's own C++ API passes
 /// an uninitialized descriptor, so the key was whatever its stack held.
 std::atomic<std::uint64_t> next_request_key{0x5241444558000001ULL};
+
+/// A whole number from the environment variable `name`, from `least` to
+/// `most`, or `fallback` when the variable is unset or empty.
+unsigned long setting(const std::string &name, unsigned long fallback,
+                      unsigned long least, unsigned long most) {
+    const char *text = std::getenv(name.c_str());
+    if (text == nullptr || *text == '\0') {
+        return fallback;
+    }
+    errno = 0;
+    char *end = nullptr;
+    unsigned long value = std::strtoul(text, &end, 10);
+    // strtoul takes leading spaces and a sign; a setting has neither.
+    if (!std::isdigit(static_cast<unsigned char>(*text)) || *end != '\0' ||
+        errno == ERANGE || value < least || value > most) {
+        throw std::invalid_argument(
+            name + " must be a whole number from " + std::to_string(least) +
+            " to " + std::to_string(most) + ", not `" + text + "`");
+    }
+    return value;
+}
+
+/// The process's gate for Dragon calls: see the thread contract in
+/// `radex/dragon.hpp`. Made when the first client attaches, from the
+/// environment, and never destroyed: a thread may still be in a call when
+/// the process exits.
+radex::detail::CallGate &dragon_calls() {
+    static radex::detail::CallGate *const gate = new radex::detail::CallGate{
+        setting(RADEX_DRAGON_CALLS_VAR, RADEX_DEFAULT_DRAGON_CALLS, 0,
+                std::numeric_limits<unsigned int>::max()),
+        std::chrono::milliseconds{static_cast<std::chrono::milliseconds::rep>(
+            setting(RADEX_DRAGON_CALL_AGE_VAR,
+                    RADEX_DEFAULT_DRAGON_CALL_AGE_MILLISECONDS, 1,
+                    24UL * 60 * 60 * 1000))}};
+    return *gate;
+}
 
 /// Raise a Dragon failure as a RaDex error, with Dragon's own traceback.
 [[noreturn]] void raise_dragon(dragonError_t rc, std::string_view what,
@@ -140,6 +180,7 @@ void validate(dragonDDictDescr_t *ddict) {
 namespace radex::drg::ddict {
 
 void Client::attach(const char *descriptor, const timespec *timeout) {
+    dragon_calls(); // a bad setting fails here, not in a call
     if (timeout != nullptr) {
         timeout_value = *timeout;
         has_timeout = true;
@@ -211,11 +252,13 @@ detail::BytesBuffer Client::get_unlocked(std::string_view key) {
 
 bool Client::contains(std::string_view key) {
     std::lock_guard<std::mutex> lock{*mutex};
+    auto pass = dragon_calls().enter();
     return contains_unlocked(key);
 }
 
 void Client::delete_key(std::string_view key) {
     std::lock_guard<std::mutex> lock{*mutex};
+    auto pass = dragon_calls().enter();
     Request req{&ddict, key};
     translating("send a delete", key, [&] { req.send_key(timeout()); });
     check(dragon_ddict_pop(req.get()), "delete", key);
@@ -237,6 +280,7 @@ void Client::delete_key(std::string_view key) {
 void Client::put_bytes(std::string_view key, const void *bytes,
                        detail::MetaInt length) {
     std::lock_guard<std::mutex> lock{*mutex};
+    auto pass = dragon_calls().enter();
     // Dragon's byte buffer takes a non-const pointer; it only reads it.
     auto ptr = static_cast<std::uint8_t *>(const_cast<void *>(bytes));
     Request req{&ddict, key};
@@ -255,6 +299,7 @@ void Client::put_bytes(std::string_view key, const void *bytes,
 detail::BytesBuffer Client::wait_for_bytes(std::string_view key,
                                            std::chrono::milliseconds timeout) {
     std::lock_guard<std::mutex> lock{*mutex};
+    auto pass = dragon_calls().enter();
     // TODO: Implement this when Dragon supports command-level timeout
     if (!dormant_timeout_warning_triggered) {
         std::cerr << "The timeout for individual get commands has not been "
@@ -269,6 +314,7 @@ detail::BytesBuffer Client::wait_for_bytes(std::string_view key,
 
 radex::detail::BytesBuffer Client::get_bytes(std::string_view key) {
     std::lock_guard<std::mutex> lock{*mutex};
+    auto pass = dragon_calls().enter();
     // TODO: Check if/when Dragon can support bypassing wait for keys
     if (!contains_unlocked(key)) {
         throw radex::KeyNotFoundError("Key does not exist in the DDict: " +
