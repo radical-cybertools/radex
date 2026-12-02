@@ -277,6 +277,20 @@ radex::detail::BytesBuffer Client::get_bytes(std::string_view key) {
     return get_unlocked(key);
 }
 
+std::uint64_t Client::manager_of(std::string_view key) {
+    std::lock_guard<std::mutex> lock{*mutex};
+    // A request that is never sent: Dragon buffers its key here, hashes it
+    // and chooses the manager without a message, and finalizing it releases
+    // what it holds.
+    Request req{&ddict, key};
+    translating("hash the key", key, [&] { req.send_key(timeout()); });
+    std::uint64_t id = 0;
+    check(dragon_ddict_which_manager(req.get(), &id),
+          "choose the key's manager", key);
+    req.finalize();
+    return id;
+}
+
 } // namespace radex::drg::ddict
 #else
 namespace radex::drg::ddict {
