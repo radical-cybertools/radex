@@ -8,7 +8,12 @@ from libcpp.string cimport string
 from radex.clients.core cimport IClient
 from radex.clients.dragon cimport Client as _CXXDragonClient
 from radex.clients.redis cimport Client as _CXXSRClient
-from radex.handles.handles cimport CXXOutgoingHandle, IncomingHandle, OutgoingHandle
+from radex.handles.handles cimport (
+    CXXIncomingHandle,
+    CXXOutgoingHandle,
+    IncomingHandle,
+    OutgoingHandle,
+)
 from radex.utils.data cimport (
     BytesBuffer,
     DType,
@@ -84,14 +89,31 @@ cdef class PyClient:
         #        fused `SupportedType` type, but there seems to be a known
         #        issue with how it dispatches
         # https://github.com/cython/cython/issues/4932
+        cdef CXXOutgoingHandle* h = handle.unwrap()
+        cdef int32_t i32
+        cdef int64_t i64
+        cdef np.float32_t f32
+        cdef np.float64_t f64
         if isinstance(value, np.int32):
-            return self._client.put_scalar[int32_t](handle.unwrap()[0], value)
+            i32 = value
+            with nogil:
+                self._client.put_scalar[int32_t](h[0], i32)
+            return
         if isinstance(value, np.int64):
-            return self._client.put_scalar[int64_t](handle.unwrap()[0], value)
+            i64 = value
+            with nogil:
+                self._client.put_scalar[int64_t](h[0], i64)
+            return
         if isinstance(value, np.float32):
-            return self._client.put_scalar[np.float32_t](handle.unwrap()[0], value)
+            f32 = value
+            with nogil:
+                self._client.put_scalar[np.float32_t](h[0], f32)
+            return
         if isinstance(value, np.float64):
-            return self._client.put_scalar[np.float64_t](handle.unwrap()[0], value)
+            f64 = value
+            with nogil:
+                self._client.put_scalar[np.float64_t](h[0], f64)
+            return
         raise TypeError(f"Unsupported data type: {type(value)}")
 
     def get_scalar(self, IncomingHandle handle):
@@ -104,8 +126,10 @@ cdef class PyClient:
             numpy.int32 | numpy.int64 | numpy.float32 | numpy.float64: The
                 scalar value.
         """
-        cdef unique_ptr[ItemInfo] info = self._client.get_item_info_ptr(
-                handle.unwrap()[0])
+        cdef CXXIncomingHandle* h = handle.unwrap()
+        cdef unique_ptr[ItemInfo] info
+        with nogil:
+            info = self._client.get_item_info_ptr(h[0])
         return construct_scalar(info.get()[0])
 
     def wait_for_scalar(self, IncomingHandle handle, float timeout):
@@ -120,8 +144,10 @@ cdef class PyClient:
                 scalar value, once it becomes available.
         """
         cdef milliseconds timeout_ = milliseconds(<int64_t>(timeout * 1000))
-        cdef unique_ptr[ItemInfo] info = self._client.wait_for_item_info_ptr(
-                handle.unwrap()[0], timeout_)
+        cdef CXXIncomingHandle* h = handle.unwrap()
+        cdef unique_ptr[ItemInfo] info
+        with nogil:
+            info = self._client.wait_for_item_info_ptr(h[0], timeout_)
         return construct_scalar(info.get()[0])
 
     def put_tensor(self, OutgoingHandle handle, np.ndarray tensor not None):
@@ -143,9 +169,11 @@ cdef class PyClient:
         const size_t[:] dims not None,
         const SupportedType[:] data not None,
     ):
-        return self._client.put_tensor(handle.unwrap()[0],
-                                       &dims[0], dims.size,
-                                       &data[0], data.size)
+        cdef CXXOutgoingHandle* h = handle.unwrap()
+        cdef size_t n_dims = dims.shape[0]
+        cdef size_t n_data = data.shape[0]
+        with nogil:
+            self._client.put_tensor(h[0], &dims[0], n_dims, &data[0], n_data)
 
     def get_tensor(self, IncomingHandle handle):
         """Read a tensor previously written under the given handle.
@@ -157,8 +185,10 @@ cdef class PyClient:
             numpy.ndarray: An array with the shape and dtype it was written
                 with.
         """
-        cdef unique_ptr[ItemInfo] info = self._client.get_item_info_ptr(
-                handle.unwrap()[0])
+        cdef CXXIncomingHandle* h = handle.unwrap()
+        cdef unique_ptr[ItemInfo] info
+        with nogil:
+            info = self._client.get_item_info_ptr(h[0])
         return construct_tensor(info.get()[0])
 
     def wait_for_tensor(self, IncomingHandle handle, float timeout):
@@ -173,8 +203,10 @@ cdef class PyClient:
                 with, once it becomes available.
         """
         cdef milliseconds timeout_ = milliseconds(<int64_t>(timeout * 1000))
-        cdef unique_ptr[ItemInfo] info = self._client.wait_for_item_info_ptr(
-                handle.unwrap()[0], timeout_)
+        cdef CXXIncomingHandle* h = handle.unwrap()
+        cdef unique_ptr[ItemInfo] info
+        with nogil:
+            info = self._client.wait_for_item_info_ptr(h[0], timeout_)
         return construct_tensor(info.get()[0])
 
     def put_picklable(self, str key, object picklable):
@@ -226,10 +258,10 @@ cdef class DragonClient(PyClient):
         ValueError: If exactly one of `descriptor`/`timeout` is set, or
             if `descriptor` is empty or `timeout` is negative.
 
-    Threads may share a client: it runs one call at a time, and the calls
-    that move bytes (`contains`, `put_picklable`, `get_picklable`,
-    `wait_for_picklable` and `delete_item`) release the GIL while they wait
-    for Dragon. Threads that should not wait for each other's calls need a
+    Threads may share a client: it runs one call at a time, and every call
+    that goes to Dragon releases the GIL while it waits: `contains`, the
+    picklable, scalar and tensor calls, their `wait_for_*` forms, and
+    `delete_item`. Threads that should not wait for each other's calls need a
     client each. A call that fails raises a RaDex error and leaves the client
     usable.
     """
