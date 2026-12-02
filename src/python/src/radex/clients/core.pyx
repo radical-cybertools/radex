@@ -39,6 +39,13 @@ np.import_array()
 
 
 cdef class PyClient:
+    """Base class of RaDex's Python clients.
+
+    Backend calls for contains, picklable, scalar and tensor operations,
+    their wait_for_* forms, and delete_item release the GIL, so other Python
+    threads can run while the backend works.
+    """
+
     cdef IClient *_client
 
     def __dealloc__(self):
@@ -274,8 +281,8 @@ cdef class DragonClient(PyClient):
     process's first client attaches, tune this: `RADEX_DRAGON_CALLS`, how
     many calls go in at once (0 lets every call in at once), and
     `RADEX_DRAGON_CALL_AGE`, the age in milliseconds after which a call
-    stops counting (at least 1). The other calls, which keep the GIL, keep
-    it also while they wait for their turn.
+    stops counting (at least 1). These calls also release the GIL while
+    they wait for their turn at the gate.
     """
     def __cinit__(
         self, descriptor: str | None = None, timeout: int | None = None
